@@ -1,0 +1,350 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>Kiro + Civic — Calendar & Gmail</title>
+  <style>
+    * { box-sizing: border-box; margin: 0; padding: 0; }
+    body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; background: #f5f5f5; color: #333; }
+    header { background: #1a1a2e; color: #fff; padding: 1rem 2rem; display: flex; align-items: center; gap: 1rem; }
+    header h1 { font-size: 1.25rem; font-weight: 600; }
+    header span { opacity: 0.6; font-size: 0.875rem; }
+    .tabs { display: flex; gap: 0; border-bottom: 2px solid #e0e0e0; background: #fff; }
+    .tab { padding: 0.75rem 1.5rem; cursor: pointer; border: none; background: none; font-size: 0.95rem; color: #666; border-bottom: 2px solid transparent; margin-bottom: -2px; }
+    .tab.active { color: #1a1a2e; border-bottom-color: #4361ee; font-weight: 600; }
+    .panel { display: none; max-width: 800px; margin: 1.5rem auto; padding: 0 1rem; }
+    .panel.active { display: block; }
+    .card { background: #fff; border-radius: 8px; padding: 1.25rem; margin-bottom: 1rem; box-shadow: 0 1px 3px rgba(0,0,0,0.08); }
+    .card h3 { font-size: 0.95rem; margin-bottom: 0.5rem; }
+    .card p { font-size: 0.85rem; color: #666; }
+    .card .meta { font-size: 0.8rem; color: #999; margin-top: 0.25rem; }
+    form { display: flex; flex-direction: column; gap: 0.75rem; }
+    label { font-size: 0.85rem; font-weight: 500; }
+    input, textarea { padding: 0.5rem; border: 1px solid #ddd; border-radius: 4px; font-size: 0.9rem; }
+    textarea { resize: vertical; min-height: 80px; }
+    button { padding: 0.6rem 1.25rem; background: #4361ee; color: #fff; border: none; border-radius: 4px; cursor: pointer; font-size: 0.9rem; }
+    button:hover { background: #3651d4; }
+    button:disabled { opacity: 0.5; cursor: not-allowed; }
+    .status { padding: 0.75rem; border-radius: 4px; margin-bottom: 1rem; font-size: 0.85rem; }
+    .status.error { background: #fee; color: #c00; }
+    .status.success { background: #efe; color: #060; }
+    .status.info { background: #eef; color: #006; }
+    .loading { text-align: center; padding: 2rem; color: #999; }
+    #tools-list { font-size: 0.8rem; color: #999; padding: 0.5rem 2rem; background: #fff; border-bottom: 1px solid #eee; }
+    .continue-btn { background: #2563eb; color: #fff; border: none; padding: 0.5rem 1rem; border-radius: 4px; cursor: pointer; font-size: 0.85rem; }
+    .continue-btn:hover { background: #1d4ed8; }
+    .continue-btn:disabled { opacity: 0.5; cursor: not-allowed; }
+  </style>
+</head>
+<body>
+  <header>
+    <h1>Kiro + Civic Reference</h1>
+    <span>Calendar & Gmail via MCP Gateway</span>
+  </header>
+  <div id="tools-list">Loading tools...</div>
+  <div class="tabs">
+    <button class="tab active" data-panel="calendar">Calendar</button>
+    <button class="tab" data-panel="gmail">Gmail</button>
+  </div>
+
+  <!-- Calendar Panel -->
+  <div id="calendar" class="panel active">
+    <h2 style="margin-bottom:1rem;">Upcoming Events</h2>
+    <div id="events-status"></div>
+    <div id="events-list"><div class="loading">Loading events...</div></div>
+
+    <hr style="margin:1.5rem 0; border:none; border-top:1px solid #eee;">
+    <h2 style="margin-bottom:1rem;">Create Event</h2>
+    <div id="create-event-status"></div>
+    <form id="create-event-form" class="card">
+      <label>Title
+        <input type="text" name="summary" required placeholder="Team standup">
+      </label>
+      <label>Start
+        <input type="datetime-local" name="start" required>
+      </label>
+      <label>End
+        <input type="datetime-local" name="end" required>
+      </label>
+      <label>Description
+        <textarea name="description" placeholder="Optional description"></textarea>
+      </label>
+      <button type="submit">Create Event</button>
+    </form>
+  </div>
+
+  <!-- Gmail Panel -->
+  <div id="gmail" class="panel">
+    <h2 style="margin-bottom:1rem;">Gmail Messages</h2>
+    <form id="search-form" class="card" style="flex-direction:row;align-items:end;gap:0.5rem;">
+      <label style="flex:1;">Search
+        <input type="text" name="q" placeholder="in:inbox (default)" style="width:100%;">
+      </label>
+      <button type="submit">Search</button>
+    </form>
+    <div id="messages-status"></div>
+    <div id="messages-list"><div class="loading">Loading inbox...</div></div>
+  </div>
+
+  <script>
+    // Tabs
+    document.querySelectorAll('.tab').forEach(tab => {
+      tab.addEventListener('click', () => {
+        document.querySelectorAll('.tab').forEach(t => t.classList.remove('active'));
+        document.querySelectorAll('.panel').forEach(p => p.classList.remove('active'));
+        tab.classList.add('active');
+        document.getElementById(tab.dataset.panel).classList.add('active');
+      });
+    });
+
+    function showStatus(id, msg, type, { autoClear = false } = {}) {
+      const el = document.getElementById(id);
+      el.innerHTML = `<div class="status ${type}">${escapeHtml(msg)}</div>`;
+      if (autoClear) setTimeout(() => el.innerHTML = '', 5000);
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    // Extract text from MCP content blocks
+    function extractText(content) {
+      if (!content) return '';
+      if (Array.isArray(content)) {
+        return content.map(c => {
+          if (typeof c === 'string') return c;
+          if (c.text) return c.text;
+          return JSON.stringify(c);
+        }).join('\n');
+      }
+      if (typeof content === 'string') return content;
+      return JSON.stringify(content, null, 2);
+    }
+
+    // Parse event lines from the MCP text response into structured objects
+    function parseEvents(text) {
+      const lines = text.split('\n');
+      const events = [];
+      for (const line of lines) {
+        // Match: - "Title" (Starts: ..., Ends: ...) ID: ... | Link: ...
+        const m = line.match(/^- "(.+?)" \(Starts: (.+?), Ends: (.+?)\)(?: ID: .+?)?(?: \| Link: (.+))?$/);
+        if (m) {
+          events.push({ title: m[1], start: m[2], end: m[3], link: m[4] || '' });
+        }
+      }
+      return events;
+    }
+
+    function formatDateTime(str) {
+      try {
+        const d = new Date(str);
+        if (isNaN(d)) return str;
+        // Check if it's an all-day event (date only, no time component)
+        if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+          return d.toLocaleDateString(undefined, { weekday: 'short', month: 'short', day: 'numeric' });
+        }
+        return d.toLocaleString(undefined, { weekday: 'short', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' });
+      } catch { return str; }
+    }
+
+    // Convert local datetime-local input to RFC3339 with timezone offset
+    function toRFC3339(datetimeLocalValue) {
+      const d = new Date(datetimeLocalValue);
+      const offset = -d.getTimezoneOffset();
+      const sign = offset >= 0 ? '+' : '-';
+      const hh = String(Math.floor(Math.abs(offset) / 60)).padStart(2, '0');
+      const mm = String(Math.abs(offset) % 60).padStart(2, '0');
+      const pad = (n) => String(n).padStart(2, '0');
+      return `${d.getFullYear()}-${pad(d.getMonth()+1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}${sign}${hh}:${mm}`;
+    }
+
+    // Show auth banner with continue button
+    function showAuthBanner(containerId, data, onContinueSuccess) {
+      const el = document.getElementById(containerId);
+      // Make URLs in the message clickable
+      const msgHtml = escapeHtml(data.message).replace(
+        /(https?:\/\/[^\s]+)/g,
+        '<a href="$1" target="_blank" rel="noopener">$1</a>'
+      );
+      el.innerHTML = `
+        <div class="status info" style="line-height:1.6;">
+          <div style="margin-bottom:0.75rem;">${msgHtml}</div>
+          ${data.jobId ? `<button class="continue-btn" onclick="continueJob('${escapeHtml(data.jobId)}', '${containerId}', this)">I've authorized — Continue</button>` : `<button class="continue-btn" onclick="location.reload()">I've authorized — Reload</button>`}
+        </div>
+      `;
+      // Store callback for after continue
+      if (onContinueSuccess) {
+        el._onContinueSuccess = onContinueSuccess;
+      }
+    }
+
+    async function continueJob(jobId, containerId, btn) {
+      btn.disabled = true;
+      btn.textContent = 'Continuing...';
+      try {
+        const res = await fetch('/api/continue-job', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ jobId }),
+        });
+        const data = await res.json();
+        if (data._authRequired) {
+          showAuthBanner(containerId, data);
+          return;
+        }
+        if (data.error) {
+          showStatus(containerId, data.error, 'error');
+          return;
+        }
+        // Success — call the stored callback or show result
+        const el = document.getElementById(containerId);
+        if (el._onContinueSuccess) {
+          el._onContinueSuccess(data);
+        } else {
+          const text = extractText(data.content);
+          showStatus(containerId, text || 'Done!', 'success');
+        }
+      } catch (err) {
+        showStatus(containerId, err.message, 'error');
+      }
+    }
+
+    // Generic handler for API responses that may need auth
+    function handleResponse(data, containerId, onSuccess) {
+      if (data._authRequired) {
+        showAuthBanner(containerId, data, onSuccess);
+        return;
+      }
+      if (data.error) {
+        showStatus(containerId, data.error, 'error');
+        return;
+      }
+      onSuccess(data);
+    }
+
+    // Load tools
+    fetch('/api/tools')
+      .then(r => r.json())
+      .then(tools => {
+        document.getElementById('tools-list').textContent =
+          `Connected tools (${tools.length}): ${tools.map(t => t.name).join(', ')}`;
+      })
+      .catch(() => {
+        document.getElementById('tools-list').textContent = 'Failed to load tools — check server console';
+      });
+
+    function renderEvents(data) {
+      const container = document.getElementById('events-list');
+      const text = extractText(data.content);
+      const events = parseEvents(text);
+      if (events.length === 0) {
+        container.innerHTML = `<div class="card"><pre style="white-space:pre-wrap;font-size:0.85rem;">${escapeHtml(text)}</pre></div>`;
+        return;
+      }
+      container.innerHTML = events.map(ev => `
+        <div class="card">
+          <h3>${escapeHtml(ev.title)}</h3>
+          <p>${formatDateTime(ev.start)} — ${formatDateTime(ev.end)}</p>
+          ${ev.link ? `<p class="meta"><a href="${escapeHtml(ev.link)}" target="_blank" rel="noopener">Open in Google Calendar</a></p>` : ''}
+        </div>
+      `).join('');
+    }
+
+    // Load events
+    fetch('/api/events')
+      .then(r => r.json())
+      .then(data => handleResponse(data, 'events-list', renderEvents))
+      .catch(err => {
+        document.getElementById('events-list').innerHTML =
+          `<div class="status error">Failed to load events: ${escapeHtml(err.message)}</div>`;
+      });
+
+    function renderMessages(data) {
+      const container = document.getElementById('messages-list');
+
+      // Structured response from our backend
+      if (data.messages && data.messages.length > 0) {
+        container.innerHTML = data.messages.map(msg => `
+          <div class="card message-card">
+            <h3 style="margin-bottom:0.25rem;">${escapeHtml(msg.subject || '(no subject)')}</h3>
+            <p style="margin-bottom:0.15rem;"><strong>${escapeHtml(msg.from || 'Unknown sender')}</strong></p>
+            ${msg.date ? `<p class="meta">${escapeHtml(msg.date)}</p>` : ''}
+          </div>
+        `).join('');
+        return;
+      }
+
+      // Fallback to raw text
+      if (data.raw) {
+        container.innerHTML = `<div class="card"><pre style="white-space:pre-wrap;font-size:0.85rem;">${escapeHtml(data.raw)}</pre></div>`;
+        return;
+      }
+
+      // MCP content blocks (auth flow continues return this)
+      if (data.content) {
+        const text = extractText(data.content);
+        container.innerHTML = `<div class="card"><pre style="white-space:pre-wrap;font-size:0.85rem;">${escapeHtml(text)}</pre></div>`;
+        return;
+      }
+
+      container.innerHTML = '<div class="card"><p>No messages found.</p></div>';
+    }
+
+    function loadMessages(query) {
+      const container = document.getElementById('messages-list');
+      container.innerHTML = '<div class="loading">Searching...</div>';
+      const url = query ? `/api/messages?q=${encodeURIComponent(query)}` : '/api/messages';
+      fetch(url)
+        .then(r => r.json())
+        .then(data => handleResponse(data, 'messages-list', renderMessages))
+        .catch(err => {
+          container.innerHTML = `<div class="status error">Failed to load messages: ${escapeHtml(err.message)}</div>`;
+        });
+    }
+
+    // Initial load
+    loadMessages();
+
+    // Search form
+    document.getElementById('search-form').addEventListener('submit', (e) => {
+      e.preventDefault();
+      loadMessages(e.target.q.value || 'in:inbox');
+    });
+
+    // Create event
+    document.getElementById('create-event-form').addEventListener('submit', async e => {
+      e.preventDefault();
+      const form = e.target;
+      const btn = form.querySelector('button');
+      btn.disabled = true;
+      try {
+        const res = await fetch('/api/events', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            summary: form.summary.value,
+            start: toRFC3339(form.start.value),
+            end: toRFC3339(form.end.value),
+            description: form.description.value,
+          }),
+        });
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Request failed');
+        handleResponse(data, 'create-event-status', (d) => {
+          const resultText = extractText(d.content);
+          showStatus('create-event-status', resultText || 'Event created!', 'success');
+          form.reset();
+        });
+      } catch (err) {
+        showStatus('create-event-status', err.message, 'error');
+      } finally {
+        btn.disabled = false;
+      }
+    });
+
+  </script>
+</body>
+</html>

@@ -1,0 +1,18 @@
+{
+  "name": "aws-kiro-reference-implementation-civic",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Kiro IDE reference implementation with Civic MCP gateway for Google Calendar and Gmail",
+  "main": "src/server.js",
+  "scripts": {
+    "start": "node src/server.js",
+    "dev": "node --watch src/server.js"
+  },
+  "keywords": ["kiro", "mcp", "civic", "calendar", "gmail"],
+  "license": "MIT",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.12.1",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2"
+  }
+}

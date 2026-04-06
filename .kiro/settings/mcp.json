@@ -1,0 +1,12 @@
+{
+  "mcpServers": {
+    "civic": {
+      "url": "${CIVIC_URL}",
+      "headers": {
+        "Authorization": "Bearer ${CIVIC_TOKEN}"
+      },
+      "disabled": false,
+      "autoApprove": []
+    }
+  }
+}
